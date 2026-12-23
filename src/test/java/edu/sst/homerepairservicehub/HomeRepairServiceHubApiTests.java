@@ -51,19 +51,19 @@ class HomeRepairServiceHubApiTests {
         // Find each record by its tag.
         mockMvc.perform(get("/api/profiles/search").param("tag", "north-district"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].name").value("Sam Patel"));
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].name").value("Sam Patel"));
         mockMvc.perform(get("/api/listings/search").param("tag", "plumbing"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].title").value("Leaking kitchen tap"));
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].title").value("Leaking kitchen tap"));
 
         // Retrieve the listing through its owner.
         mockMvc.perform(get("/api/listings/by-owner/{ownerId}", samId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].id").value(tapId))
-                .andExpect(jsonPath("$[0].customerId").value(samId));
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(tapId))
+                .andExpect(jsonPath("$.content[0].customerId").value(samId));
     }
 
     // ---------- create, list, retrieve ----------
@@ -91,15 +91,15 @@ class HomeRepairServiceHubApiTests {
     }
 
     @Test
-    void listEndpointsReturnArrays() throws Exception {
-        mockMvc.perform(get("/api/profiles")).andExpect(status().isOk()).andExpect(jsonPath("$").isArray());
-        mockMvc.perform(get("/api/listings")).andExpect(status().isOk()).andExpect(jsonPath("$").isArray());
+    void listEndpointsReturnPages() throws Exception {
+        mockMvc.perform(get("/api/profiles")).andExpect(status().isOk()).andExpect(jsonPath("$.content").isArray());
+        mockMvc.perform(get("/api/listings")).andExpect(status().isOk()).andExpect(jsonPath("$.content").isArray());
 
         long samId = createSam();
         createListing(samId, "Leaking kitchen tap", "Kitchen tap leaks at the base", "plumbing");
 
-        mockMvc.perform(get("/api/profiles")).andExpect(jsonPath("$.length()").value(1));
-        mockMvc.perform(get("/api/listings")).andExpect(jsonPath("$.length()").value(1));
+        mockMvc.perform(get("/api/profiles")).andExpect(jsonPath("$.content.length()").value(1));
+        mockMvc.perform(get("/api/listings")).andExpect(jsonPath("$.content.length()").value(1));
     }
 
     // ---------- replace (PUT) ----------
@@ -205,26 +205,26 @@ class HomeRepairServiceHubApiTests {
         createListing(samId, "Leaking kitchen tap", "Kitchen tap leaks at the base", "plumbing");
 
         mockMvc.perform(get("/api/profiles/search").param("tag", "North-DISTRICT"))
-                .andExpect(jsonPath("$.length()").value(1));
+                .andExpect(jsonPath("$.content.length()").value(1));
         mockMvc.perform(get("/api/listings/search").param("tag", "PLUMBING"))
-                .andExpect(jsonPath("$.length()").value(1));
+                .andExpect(jsonPath("$.content.length()").value(1));
 
         // Part of a tag is not a match.
         mockMvc.perform(get("/api/listings/search").param("tag", "plumb"))
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$.content.length()").value(0));
     }
 
     @Test
-    void searchWithNoMatchesReturnsEmptyArray() throws Exception {
+    void searchWithNoMatchesReturnsEmptyPage() throws Exception {
         createSam();
 
         mockMvc.perform(get("/api/profiles/search").param("tag", "nowhere"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isArray())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$.content").isArray())
+                .andExpect(jsonPath("$.content.length()").value(0));
         mockMvc.perform(get("/api/listings/search").param("tag", "roofing"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$.content.length()").value(0));
     }
 
     @Test
@@ -285,10 +285,10 @@ class HomeRepairServiceHubApiTests {
     void ownerLookupForExistingAndUnknownOwner() throws Exception {
         long samId = createSam();
 
-        // Existing owner with no listings yet: empty array, not 404.
+        // Existing owner with no listings yet: empty page, not 404.
         mockMvc.perform(get("/api/listings/by-owner/{ownerId}", samId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$.content.length()").value(0));
 
         // Unknown owner: 404.
         mockMvc.perform(get("/api/listings/by-owner/{ownerId}", 999_999))

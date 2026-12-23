@@ -1,6 +1,7 @@
 package edu.sst.homerepairservicehub.service;
 
 import edu.sst.homerepairservicehub.dto.CustomerProfileCreateRequest;
+import edu.sst.homerepairservicehub.dto.CustomerProfilePageResponse;
 import edu.sst.homerepairservicehub.dto.CustomerProfilePatchRequest;
 import edu.sst.homerepairservicehub.dto.CustomerProfileReplaceRequest;
 import edu.sst.homerepairservicehub.dto.CustomerProfileResponse;
@@ -10,6 +11,7 @@ import edu.sst.homerepairservicehub.exception.CustomerProfileNotFoundException;
 import edu.sst.homerepairservicehub.exception.DuplicateCustomerProfileEmailException;
 import edu.sst.homerepairservicehub.exception.InvalidRequestException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,8 +37,8 @@ public class CustomerProfileService {
         return toResponse(save(profile));
     }
 
-    public List<CustomerProfileResponse> findAll() {
-        return profileRepository.findAll().stream().map(this::toResponse).toList();
+    public CustomerProfilePageResponse findAll(int page, int size) {
+        return toPageResponse(Paging.fetch(page, size, pageable -> profileRepository.findAll(pageable)));
     }
 
     public CustomerProfileResponse findById(Long id) {
@@ -79,7 +81,7 @@ public class CustomerProfileService {
         return toResponse(save(profile));
     }
 
-    public List<CustomerProfileResponse> searchByTag(String tag) {
+    public CustomerProfilePageResponse searchByTag(String tag, int page, int size) {
         // The controller already checks the tag; this guards any other caller of the service.
         if (tag == null || tag.isBlank()) {
             throw new InvalidRequestException("tag", "must not be blank");
@@ -87,7 +89,8 @@ public class CustomerProfileService {
         if (tag.strip().length() > 40) {
             throw new InvalidRequestException("tag", "must be at most 40 characters");
         }
-        return profileRepository.findDistinctByTag(tag.trim()).stream().map(this::toResponse).toList();
+        return toPageResponse(Paging.fetch(page, size,
+                pageable -> profileRepository.findDistinctByTag(tag.strip(), pageable)));
     }
 
     // ---------- helpers ----------
@@ -120,6 +123,19 @@ public class CustomerProfileService {
     // Tags arrive already trimmed by the DTO. A Set drops duplicates.
     private Set<String> toTagSet(List<String> tags) {
         return new LinkedHashSet<>(tags);
+    }
+
+    // Maps a page of entities to the page DTO. With no matches at all, first and last are both true.
+    private CustomerProfilePageResponse toPageResponse(Page<CustomerProfile> result) {
+        boolean noMatches = result.getTotalElements() == 0;
+        return new CustomerProfilePageResponse(
+                result.getContent().stream().map(this::toResponse).toList(),
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements(),
+                result.getTotalPages(),
+                noMatches || result.isFirst(),
+                result.isLast());
     }
 
     private CustomerProfileResponse toResponse(CustomerProfile profile) {

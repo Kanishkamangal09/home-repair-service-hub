@@ -1,6 +1,7 @@
 package edu.sst.homerepairservicehub.service;
 
 import edu.sst.homerepairservicehub.dto.RepairRequestCreateRequest;
+import edu.sst.homerepairservicehub.dto.RepairRequestPageResponse;
 import edu.sst.homerepairservicehub.dto.RepairRequestPatchRequest;
 import edu.sst.homerepairservicehub.dto.RepairRequestReplaceRequest;
 import edu.sst.homerepairservicehub.dto.RepairRequestResponse;
@@ -11,6 +12,7 @@ import edu.sst.homerepairservicehub.repository.RepairRequestRepository;
 import edu.sst.homerepairservicehub.exception.CustomerProfileNotFoundException;
 import edu.sst.homerepairservicehub.exception.InvalidRequestException;
 import edu.sst.homerepairservicehub.exception.RepairRequestNotFoundException;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,8 +42,8 @@ public class RepairRequestService {
         return toResponse(requestRepository.save(repairRequest));
     }
 
-    public List<RepairRequestResponse> findAll() {
-        return requestRepository.findAll().stream().map(this::toResponse).toList();
+    public RepairRequestPageResponse findAll(int page, int size) {
+        return toPageResponse(Paging.fetch(page, size, pageable -> requestRepository.findAll(pageable)));
     }
 
     public RepairRequestResponse findById(Long id) {
@@ -80,7 +82,7 @@ public class RepairRequestService {
         return toResponse(requestRepository.save(repairRequest));
     }
 
-    public List<RepairRequestResponse> searchByTag(String tag) {
+    public RepairRequestPageResponse searchByTag(String tag, int page, int size) {
         // The controller already checks the tag; this guards any other caller of the service.
         if (tag == null || tag.isBlank()) {
             throw new InvalidRequestException("tag", "must not be blank");
@@ -88,15 +90,16 @@ public class RepairRequestService {
         if (tag.strip().length() > 40) {
             throw new InvalidRequestException("tag", "must be at most 40 characters");
         }
-        return requestRepository.findDistinctByTag(tag.trim()).stream().map(this::toResponse).toList();
+        return toPageResponse(Paging.fetch(page, size,
+                pageable -> requestRepository.findDistinctByTag(tag.strip(), pageable)));
     }
 
-    public List<RepairRequestResponse> findByOwnerId(Long ownerId) {
-        // An unknown owner is a 404, while a known owner with no requests is an empty list.
+    public RepairRequestPageResponse findByOwnerId(Long ownerId, int page, int size) {
+        // An unknown owner is a 404, while a known owner with no requests is an empty page.
         if (!profileRepository.existsById(ownerId)) {
             throw new CustomerProfileNotFoundException(ownerId);
         }
-        return requestRepository.findByOwner_Id(ownerId).stream().map(this::toResponse).toList();
+        return toPageResponse(Paging.fetch(page, size, pageable -> requestRepository.findByOwner_Id(ownerId, pageable)));
     }
 
     // ---------- helpers ----------
@@ -113,6 +116,19 @@ public class RepairRequestService {
     // Tags arrive already trimmed by the DTO. A Set drops duplicates.
     private Set<String> toTagSet(List<String> tags) {
         return new LinkedHashSet<>(tags);
+    }
+
+    // Maps a page of entities to the page DTO. With no matches at all, first and last are both true.
+    private RepairRequestPageResponse toPageResponse(Page<RepairRequest> result) {
+        boolean noMatches = result.getTotalElements() == 0;
+        return new RepairRequestPageResponse(
+                result.getContent().stream().map(this::toResponse).toList(),
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements(),
+                result.getTotalPages(),
+                noMatches || result.isFirst(),
+                result.isLast());
     }
 
     private RepairRequestResponse toResponse(RepairRequest repairRequest) {

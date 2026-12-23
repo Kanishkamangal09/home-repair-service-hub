@@ -82,6 +82,6 @@ class ParameterValidationTests {
 
         mockMvc.perform(get("/api/listings/search").param("tag", "  Plumbing  "))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].title").value("Leaking kitchen tap"));
+                .andExpect(jsonPath("$.content[0].title").value("Leaking kitchen tap"));
     }
 }

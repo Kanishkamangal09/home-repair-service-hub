@@ -1,11 +1,14 @@
 package edu.sst.homerepairservicehub.controller;
 
 import edu.sst.homerepairservicehub.dto.RepairRequestCreateRequest;
+import edu.sst.homerepairservicehub.dto.RepairRequestPageResponse;
 import edu.sst.homerepairservicehub.dto.RepairRequestPatchRequest;
 import edu.sst.homerepairservicehub.dto.RepairRequestReplaceRequest;
 import edu.sst.homerepairservicehub.dto.RepairRequestResponse;
 import edu.sst.homerepairservicehub.service.RepairRequestService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -25,7 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/listings")
@@ -53,9 +55,11 @@ public class RepairRequestController {
         return ResponseEntity.created(location).body(created);
     }
 
+    // GET /api/listings?page=0&size=10
     @GetMapping
-    public List<RepairRequestResponse> findAll() {
-        return requestService.findAll();
+    public RepairRequestPageResponse findAll(@RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return requestService.findAll(page, size);
     }
 
     @GetMapping("/{id}")
@@ -75,15 +79,19 @@ public class RepairRequestController {
         return requestService.patch(id, request);
     }
 
-    // GET /api/listings/search?tag=plumbing
+    // GET /api/listings/search?tag=plumbing&page=0&size=10
     @GetMapping("/search")
-    public List<RepairRequestResponse> searchByTag(@RequestParam @NotBlank @Size(max = 40) String tag) {
-        return requestService.searchByTag(tag);
+    public RepairRequestPageResponse searchByTag(@RequestParam @NotBlank @Size(max = 40) String tag,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return requestService.searchByTag(tag, page, size);
     }
 
-    // GET /api/listings/by-owner/1
+    // GET /api/listings/by-owner/1?page=0&size=10
     @GetMapping("/by-owner/{ownerId}")
-    public List<RepairRequestResponse> findByOwnerId(@PathVariable @Positive Long ownerId) {
-        return requestService.findByOwnerId(ownerId);
+    public RepairRequestPageResponse findByOwnerId(@PathVariable @Positive Long ownerId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return requestService.findByOwnerId(ownerId, page, size);
     }
 }

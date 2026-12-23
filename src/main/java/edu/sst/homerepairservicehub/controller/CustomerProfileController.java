@@ -1,11 +1,14 @@
 package edu.sst.homerepairservicehub.controller;
 
 import edu.sst.homerepairservicehub.dto.CustomerProfileCreateRequest;
+import edu.sst.homerepairservicehub.dto.CustomerProfilePageResponse;
 import edu.sst.homerepairservicehub.dto.CustomerProfilePatchRequest;
 import edu.sst.homerepairservicehub.dto.CustomerProfileReplaceRequest;
 import edu.sst.homerepairservicehub.dto.CustomerProfileResponse;
 import edu.sst.homerepairservicehub.service.CustomerProfileService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -25,7 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/profiles")
@@ -53,9 +55,11 @@ public class CustomerProfileController {
         return ResponseEntity.created(location).body(created);
     }
 
+    // GET /api/profiles?page=0&size=10
     @GetMapping
-    public List<CustomerProfileResponse> findAll() {
-        return profileService.findAll();
+    public CustomerProfilePageResponse findAll(@RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return profileService.findAll(page, size);
     }
 
     @GetMapping("/{id}")
@@ -75,9 +79,11 @@ public class CustomerProfileController {
         return profileService.patch(id, request);
     }
 
-    // GET /api/profiles/search?tag=north-district
+    // GET /api/profiles/search?tag=north-district&page=0&size=10
     @GetMapping("/search")
-    public List<CustomerProfileResponse> searchByTag(@RequestParam @NotBlank @Size(max = 40) String tag) {
-        return profileService.searchByTag(tag);
+    public CustomerProfilePageResponse searchByTag(@RequestParam @NotBlank @Size(max = 40) String tag,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
+        return profileService.searchByTag(tag, page, size);
     }
 }

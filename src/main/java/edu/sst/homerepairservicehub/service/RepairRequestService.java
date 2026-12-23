@@ -81,8 +81,12 @@ public class RepairRequestService {
     }
 
     public List<RepairRequestResponse> searchByTag(String tag) {
+        // The controller already checks the tag; this guards any other caller of the service.
         if (tag == null || tag.isBlank()) {
             throw new InvalidRequestException("tag", "must not be blank");
+        }
+        if (tag.strip().length() > 40) {
+            throw new InvalidRequestException("tag", "must be at most 40 characters");
         }
         return requestRepository.findDistinctByTag(tag.trim()).stream().map(this::toResponse).toList();
     }

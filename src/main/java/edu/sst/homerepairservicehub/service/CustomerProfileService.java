@@ -55,22 +55,26 @@ public class CustomerProfileService {
         return toResponse(save(profile));
     }
 
-    // PATCH: only fields that were sent (not null) are changed. Everything else is kept.
+    // PATCH: only fields that were sent are changed. Everything else is kept.
+    // (Explicit nulls were already rejected by validation, so null here means "not sent".)
     @Transactional
     public CustomerProfileResponse patch(Long id, CustomerProfilePatchRequest request) {
         CustomerProfile profile = getProfile(id);
-        if (request.email() != null) {
-            checkEmailIsFree(request.email(), id);
-            profile.setEmail(request.email());
+        if (request.getEmail() != null) {
+            checkEmailIsFree(request.getEmail(), id);
         }
-        if (request.name() != null) {
-            profile.setName(request.name());
+        // All checks passed, now apply the changes.
+        if (request.getName() != null) {
+            profile.setName(request.getName());
         }
-        if (request.description() != null) {
-            profile.setDescription(request.description());
+        if (request.getEmail() != null) {
+            profile.setEmail(request.getEmail());
         }
-        if (request.tags() != null) {
-            profile.setTags(toTagSet(request.tags()));
+        if (request.getDescription() != null) {
+            profile.setDescription(request.getDescription());
+        }
+        if (request.getTags() != null) {
+            profile.setTags(toTagSet(request.getTags()));
         }
         return toResponse(save(profile));
     }
@@ -109,12 +113,9 @@ public class CustomerProfileService {
         }
     }
 
+    // Tags arrive already trimmed by the DTO. A Set drops duplicates.
     private Set<String> toTagSet(List<String> tags) {
-        Set<String> result = new LinkedHashSet<>();
-        for (String tag : tags) {
-            result.add(tag.trim());
-        }
-        return result;
+        return new LinkedHashSet<>(tags);
     }
 
     private CustomerProfileResponse toResponse(CustomerProfile profile) {

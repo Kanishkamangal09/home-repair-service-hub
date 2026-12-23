@@ -32,7 +32,7 @@ public class CustomerProfile {
     private String email;
 
     // Free text that includes the general service area, e.g. "Customer in North District".
-    @Column(nullable = false, length = 500)
+    @Column(nullable = false, length = 1000)
     private String description;
 
     // Area tags such as "north-district", stored in their own table (one row per tag).

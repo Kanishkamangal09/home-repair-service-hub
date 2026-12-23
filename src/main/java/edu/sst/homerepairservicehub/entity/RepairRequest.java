@@ -26,7 +26,7 @@ public class RepairRequest {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, length = 150)
+    @Column(nullable = false, length = 100)
     private String title;
 
     @Column(nullable = false, length = 1000)
@@ -87,5 +87,9 @@ public class RepairRequest {
 
     public CustomerProfile getOwner() {
         return owner;
+    }
+
+    public void setOwner(CustomerProfile owner) {
+        this.owner = owner;
     }
 }

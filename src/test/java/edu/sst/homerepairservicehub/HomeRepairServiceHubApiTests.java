@@ -130,18 +130,22 @@ class HomeRepairServiceHubApiTests {
     }
 
     @Test
-    void putReplacesListingButKeepsOwner() throws Exception {
+    void putReplacesListingIncludingOwner() throws Exception {
         long samId = createSam();
         long tapId = createListing(samId, "Leaking kitchen tap", "Kitchen tap leaks at the base", "plumbing");
+        long riyaId = readJson(mockMvc.perform(post("/api/profiles").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Riya Shah","email":"riya@example.test","description":"Customer in South District","tags":[]}
+                        """)).andExpect(status().isCreated())).get("id").asLong();
 
         mockMvc.perform(put("/api/listings/{id}", tapId).contentType(MediaType.APPLICATION_JSON).content("""
-                        {"title":"Dripping kitchen tap","description":"Tap drips all night","tags":["plumbing","kitchen"]}
-                        """))
+                        {"title":"Dripping kitchen tap","description":"Tap drips all night",
+                         "tags":["plumbing","kitchen"],"customerId":%d}
+                        """.formatted(riyaId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(tapId))
                 .andExpect(jsonPath("$.title").value("Dripping kitchen tap"))
                 .andExpect(jsonPath("$.tags.length()").value(2))
-                .andExpect(jsonPath("$.customerId").value(samId));
+                .andExpect(jsonPath("$.customerId").value(riyaId));
     }
 
     // ---------- patch (PATCH) ----------
@@ -169,15 +173,19 @@ class HomeRepairServiceHubApiTests {
     }
 
     @Test
-    void patchWithExplicitNullLeavesFieldUnchanged() throws Exception {
+    void patchWithExplicitNullIs400AndChangesNothing() throws Exception {
         long samId = createSam();
 
         mockMvc.perform(patch("/api/profiles/{id}", samId).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":null,\"tags\":null,\"description\":\"Customer in West District\"}"))
-                .andExpect(status().isOk())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.name").value("must not be null"))
+                .andExpect(jsonPath("$.errors.tags").value("must not be null"));
+
+        // Rejected as a whole: the valid description in the same body was not applied either.
+        mockMvc.perform(get("/api/profiles/{id}", samId))
                 .andExpect(jsonPath("$.name").value("Sam Patel"))
-                .andExpect(jsonPath("$.tags[0]").value("north-district"))
-                .andExpect(jsonPath("$.description").value("Customer in West District"));
+                .andExpect(jsonPath("$.description").value("Customer in North District"));
     }
 
     @Test
@@ -257,7 +265,7 @@ class HomeRepairServiceHubApiTests {
         mockMvc.perform(patch("/api/profiles/{id}", 999_999).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"Nobody\"}")).andExpect(status().isNotFound());
         mockMvc.perform(put("/api/listings/{id}", 999_999).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"t\",\"description\":\"d\",\"tags\":[]}"))
+                        .content("{\"title\":\"Some title\",\"description\":\"Some description\",\"tags\":[],\"customerId\":1}"))
                 .andExpect(status().isNotFound());
     }
 

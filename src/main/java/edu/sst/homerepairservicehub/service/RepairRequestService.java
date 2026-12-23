@@ -34,8 +34,7 @@ public class RepairRequestService {
     @Transactional
     public RepairRequestResponse create(RepairRequestCreateRequest request) {
         // Every request must belong to a profile that exists.
-        CustomerProfile owner = profileRepository.findById(request.customerId())
-                .orElseThrow(() -> new CustomerProfileNotFoundException(request.customerId()));
+        CustomerProfile owner = getOwner(request.customerId());
         RepairRequest repairRequest = new RepairRequest(
                 request.title(), request.description(), toTagSet(request.tags()), owner);
         return toResponse(requestRepository.save(repairRequest));
@@ -49,28 +48,34 @@ public class RepairRequestService {
         return toResponse(getRequest(id));
     }
 
-    // PUT: every editable field is overwritten. The ID and the owner never change.
+    // PUT: every editable field is overwritten, including the owner. The ID never changes.
     @Transactional
     public RepairRequestResponse replace(Long id, RepairRequestReplaceRequest request) {
         RepairRequest repairRequest = getRequest(id);
+        CustomerProfile owner = getOwner(request.customerId());
+        repairRequest.setOwner(owner);
         repairRequest.setTitle(request.title());
         repairRequest.setDescription(request.description());
         repairRequest.setTags(toTagSet(request.tags()));
         return toResponse(requestRepository.save(repairRequest));
     }
 
-    // PATCH: only fields that were sent (not null) are changed. Everything else is kept.
+    // PATCH: only fields that were sent are changed. Everything else is kept.
+    // (Explicit nulls were already rejected by validation, so null here means "not sent".)
     @Transactional
     public RepairRequestResponse patch(Long id, RepairRequestPatchRequest request) {
         RepairRequest repairRequest = getRequest(id);
-        if (request.title() != null) {
-            repairRequest.setTitle(request.title());
+        if (request.getCustomerId() != null) {
+            repairRequest.setOwner(getOwner(request.getCustomerId()));
         }
-        if (request.description() != null) {
-            repairRequest.setDescription(request.description());
+        if (request.getTitle() != null) {
+            repairRequest.setTitle(request.getTitle());
         }
-        if (request.tags() != null) {
-            repairRequest.setTags(toTagSet(request.tags()));
+        if (request.getDescription() != null) {
+            repairRequest.setDescription(request.getDescription());
+        }
+        if (request.getTags() != null) {
+            repairRequest.setTags(toTagSet(request.getTags()));
         }
         return toResponse(requestRepository.save(repairRequest));
     }
@@ -96,12 +101,14 @@ public class RepairRequestService {
         return requestRepository.findById(id).orElseThrow(() -> new RepairRequestNotFoundException(id));
     }
 
+    private CustomerProfile getOwner(Long customerId) {
+        return profileRepository.findById(customerId)
+                .orElseThrow(() -> new CustomerProfileNotFoundException(customerId));
+    }
+
+    // Tags arrive already trimmed by the DTO. A Set drops duplicates.
     private Set<String> toTagSet(List<String> tags) {
-        Set<String> result = new LinkedHashSet<>();
-        for (String tag : tags) {
-            result.add(tag.trim());
-        }
-        return result;
+        return new LinkedHashSet<>(tags);
     }
 
     private RepairRequestResponse toResponse(RepairRequest repairRequest) {

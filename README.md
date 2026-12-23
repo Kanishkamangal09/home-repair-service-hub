@@ -3,8 +3,8 @@
 A Spring Boot REST API where homeowners create a customer profile and post repair requests
 ("listings") that local service providers can later browse and quote on.
 
-This version covers the foundation: **customer profiles** and **repair requests**, stored in MySQL
-and exposed through DTO-based REST endpoints.
+This version covers **customer profiles** and **repair requests**: stored in MySQL, exposed through
+DTO-based REST endpoints, with request validation, paginated collections and one consistent error format.
 
 **Stack:** Java 17 · Spring Boot 4.1 · Spring Web MVC · Spring Data JPA (Hibernate) · Bean Validation · MySQL · H2 (tests only)
 
@@ -38,13 +38,16 @@ your shell instead.
 | `DB_PASSWORD` | *(empty)*                 |
 
 Tables created: `customer_profiles`, `customer_profile_tags`, `repair_requests`, `repair_request_tags`.
-`spring.jpa.hibernate.ddl-auto=update` never drops data, so records survive a restart.
+`spring.jpa.hibernate.ddl-auto=update` never drops data, so records survive a restart. It also never
+widens an existing column: if your database was created by an earlier version of this app, drop it
+once (`DROP DATABASE home_repair_service_hub;`) so the profile description column is recreated at
+1000 characters.
 
 ### Run
 
 ```bash
 ./mvnw spring-boot:run        # API on http://localhost:8080
-./mvnw test                   # 20 integration tests on in-memory H2, no MySQL needed
+./mvnw test                   # 61 integration tests on in-memory H2, no MySQL needed
 ```
 
 ## Project structure
@@ -53,10 +56,12 @@ Tables created: `customer_profiles`, `customer_profile_tags`, `repair_requests`,
 src/main/java/edu/sst/homerepairservicehub/
 ├── HomeRepairServiceHubApplication.java
 ├── controller/   CustomerProfileController, RepairRequestController
-├── service/      CustomerProfileService, RepairRequestService
+├── service/      CustomerProfileService, RepairRequestService, Paging
 ├── repository/   CustomerProfileRepository, RepairRequestRepository
 ├── entity/       CustomerProfile, RepairRequest
-└── dto/          *CreateRequest, *ReplaceRequest, *PatchRequest, *Response (for both resources)
+├── dto/          *CreateRequest, *ReplaceRequest, *PatchRequest, *Response, *PageResponse, ErrorResponse
+├── exception/    GlobalExceptionHandler and the four custom exceptions
+└── validation/   NoExplicitNulls (rejects "field": null in PATCH bodies)
 ```
 
 ## Data model
@@ -67,47 +72,33 @@ src/main/java/edu/sst/homerepairservicehub/
 | `RepairRequest`   | `id` (generated), `title`, `description`, `tags` (category tags), `owner` → `CustomerProfile` |
 
 One profile owns many repair requests. The relationship is a JPA `@ManyToOne` from
-`RepairRequest.owner`, stored as the foreign key `repair_requests.customer_id`. A request can only be
-created for a profile that exists. Tags are stored with `@ElementCollection` in their own tables.
+`RepairRequest.owner`, stored as the foreign key `repair_requests.customer_id`. A request can only
+point at a profile that exists. Tags are stored with `@ElementCollection` in their own tables.
 
 ## API
 
 ### Customer profiles: `/api/profiles`
 
-| Method | Path                          | Java method   | Success |
-|--------|-------------------------------|---------------|---------|
-| POST   | `/api/profiles`               | `create`      | 201     |
-| GET    | `/api/profiles`               | `findAll`     | 200     |
-| GET    | `/api/profiles/{id}`          | `findById`    | 200     |
-| PUT    | `/api/profiles/{id}`          | `replace`     | 200     |
-| PATCH  | `/api/profiles/{id}`          | `patch`       | 200     |
-| GET    | `/api/profiles/search?tag=`   | `searchByTag` | 200     |
+| Method | Path                                  | Java method   | Success | Returns |
+|--------|---------------------------------------|---------------|---------|---------|
+| POST   | `/api/profiles`                       | `create`      | 201     | profile |
+| GET    | `/api/profiles?page=&size=`           | `findAll`     | 200     | page    |
+| GET    | `/api/profiles/{id}`                  | `findById`    | 200     | profile |
+| PUT    | `/api/profiles/{id}`                  | `replace`     | 200     | profile |
+| PATCH  | `/api/profiles/{id}`                  | `patch`       | 200     | profile |
+| GET    | `/api/profiles/search?tag=&page=&size=` | `searchByTag` | 200   | page    |
 
 ### Repair requests: `/api/listings`
 
-| Method | Path                               | Java method     | Success |
-|--------|------------------------------------|-----------------|---------|
-| POST   | `/api/listings`                    | `create`        | 201     |
-| GET    | `/api/listings`                    | `findAll`       | 200     |
-| GET    | `/api/listings/{id}`               | `findById`      | 200     |
-| PUT    | `/api/listings/{id}`               | `replace`       | 200     |
-| PATCH  | `/api/listings/{id}`               | `patch`         | 200     |
-| GET    | `/api/listings/search?tag=`        | `searchByTag`   | 200     |
-| GET    | `/api/listings/by-owner/{ownerId}` | `findByOwnerId` | 200     |
-
-### Errors
-
-| Status | When |
-|--------|------|
-| 400 | Failed validation, malformed JSON, non-numeric ID, missing or blank `tag` |
-| 404 | Profile or listing ID does not exist; `customerId` / `ownerId` refers to a missing profile |
-| 409 | Contact email already used by another profile (case-insensitive) |
-
-Errors use Spring Boot's standard error body, with the reason in `message`:
-
-```json
-{"timestamp":"…","status":404,"error":"Not Found","message":"Customer profile 999 not found","path":"/api/profiles/999"}
-```
+| Method | Path                                            | Java method     | Success | Returns |
+|--------|-------------------------------------------------|-----------------|---------|---------|
+| POST   | `/api/listings`                                 | `create`        | 201     | listing |
+| GET    | `/api/listings?page=&size=`                     | `findAll`       | 200     | page    |
+| GET    | `/api/listings/{id}`                            | `findById`      | 200     | listing |
+| PUT    | `/api/listings/{id}`                            | `replace`       | 200     | listing |
+| PATCH  | `/api/listings/{id}`                            | `patch`         | 200     | listing |
+| GET    | `/api/listings/search?tag=&page=&size=`         | `searchByTag`   | 200     | page    |
+| GET    | `/api/listings/by-owner/{ownerId}?page=&size=`  | `findByOwnerId` | 200     | page    |
 
 ### Examples
 
@@ -120,96 +111,163 @@ curl -X POST localhost:8080/api/profiles -H 'Content-Type: application/json' \
 # Create a listing owned by that profile -> 201
 curl -X POST localhost:8080/api/listings -H 'Content-Type: application/json' \
   -d '{"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base","tags":["plumbing"],"customerId":1}'
-# {"id":1,"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base","tags":["plumbing"],"customerId":1}
 
-# Search by tag (whole tag, any case) -> 200
-curl 'localhost:8080/api/profiles/search?tag=North-District'
+# Search by tag -> 200, one page
 curl 'localhost:8080/api/listings/search?tag=plumbing'
+# {"content":[{"id":1,"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base","tags":["plumbing"],"customerId":1}],
+#  "page":0,"size":10,"totalElements":1,"totalPages":1,"first":true,"last":true}
 
-# Listings through their owner -> 200
-curl localhost:8080/api/listings/by-owner/1
+# Listings through their owner, 5 per page -> 200
+curl 'localhost:8080/api/listings/by-owner/1?page=0&size=5'
 
-# Replace (PUT: full editable state) -> 200
+# Replace (PUT: full editable state, including the owner) -> 200
 curl -X PUT localhost:8080/api/listings/1 -H 'Content-Type: application/json' \
-  -d '{"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base when turned on","tags":["plumbing","kitchen"]}'
+  -d '{"title":"Leaking kitchen tap","description":"Kitchen tap leaks at the base when turned on","tags":["plumbing","kitchen"],"customerId":1}'
 
 # Patch (only the fields you send) -> 200
 curl -X PATCH localhost:8080/api/profiles/1 -H 'Content-Type: application/json' \
   -d '{"description":"Customer in North District, near the park"}'
 ```
 
+## Validation
+
+Every request is validated before anything is stored; an invalid request returns 400 and changes nothing.
+Text is trimmed first, so lengths are measured after trimming, and the trimmed value is what gets saved.
+
+| Field | Rule |
+|-------|------|
+| `name` (profile), `title` (listing) | required, not blank, 2–100 characters |
+| `email` | required, valid email format, at most 254 characters |
+| `description` (both) | required, not blank, 5–1000 characters |
+| `tags` (both) | array required, 0–10 tags, each not blank and 1–40 characters |
+| `customerId` (listing) | required on create and replace, positive whole number (`1.5` and `"1"` are rejected) |
+| `{id}`, `{ownerId}` | positive whole number |
+| `tag` query parameter | required, not blank, 1–40 characters |
+| `page` | default 0, at least 0 |
+| `size` | default 10, between 1 and 100 |
+
+**PUT** uses the same rules as create: it sends the full editable state.
+
+**PATCH** rules:
+
+- A field that is left out keeps its current value. `{}` is a valid no-op.
+- A field that is sent must follow the create rules.
+- Sending a field as `null` is rejected: `{"name": null}` returns 400 with `{"name": "must not be null"}`.
+  Jackson only calls a DTO setter for fields that appear in the JSON, so each PATCH DTO records which
+  fields arrived as `null`, and the class-level `@NoExplicitNulls` constraint reports them.
+- `"tags": []` clears the tags.
+
+## Pagination
+
+Every collection endpoint returns the same page shape, sorted by ID ascending:
+
+```json
+{
+  "content": [ ... ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 12,
+  "totalPages": 2,
+  "first": true,
+  "last": false
+}
+```
+
+- Paging happens in the database: each repository method takes a `Pageable` and returns a `Page`.
+  The tag searches use `select distinct` with a matching `count(distinct ...)` query, so a profile
+  tagged both `Pipes` and `pipes` is counted once.
+- A page past the end returns 200 with empty `content` and the real totals.
+- With no matches at all, `totalPages` is 0 and both `first` and `last` are true.
+
+## Errors
+
+All errors are handled in `GlobalExceptionHandler` (`@RestControllerAdvice`) and share one shape:
+
+```json
+{"status":400,"message":"Validation failed","path":"/api/profiles",
+ "errors":{"email":"must be a well-formed email address","name":"size must be between 2 and 100"}}
+```
+
+`errors` maps each field or parameter to its message, and is `{}` when the error is not about a field.
+
+| Handler | Exception | Status |
+|---------|-----------|--------|
+| `handleCustomerProfileNotFound` | `CustomerProfileNotFoundException` (profile or owner ID missing) | 404 |
+| `handleRepairRequestNotFound` | `RepairRequestNotFoundException` | 404 |
+| `handleDuplicateCustomerProfileEmail` | `DuplicateCustomerProfileEmailException` | 409 |
+| `handleInvalidRequest` | `InvalidRequestException` (bad values that reach the service) | 400 |
+| `handleBodyValidation` | `MethodArgumentNotValidException` | 400 |
+| `handleParameterValidation` | `ConstraintViolationException`, `HandlerMethodValidationException` | 400 |
+| `handleMalformedRequest` | unreadable JSON, wrong parameter type, missing required parameter | 400 |
+| `handleFrameworkHttpError` | unknown URL, wrong method, unsupported media type | 404 / 405 / 415 (kept) |
+| `catchAll` | anything else | 500, `"Internal server error"`, cause logged |
+
+Email uniqueness is checked case-insensitively before saving and is also enforced by a database unique
+constraint; if two requests race, the constraint violation is translated to the same 409. Every write
+runs in a transaction, so a failed request leaves stored data unchanged.
+
 ## DTO decisions
 
 Controllers accept request DTOs and return response DTOs; entities never leave the service layer.
-All DTOs are Java records in `edu.sst.homerepairservicehub.dto`.
 
-| DTO | Fields | Rules |
-|-----|--------|-------|
-| `CustomerProfileCreateRequest`  | name, email, description, tags | all required; email must be well-formed |
-| `CustomerProfileReplaceRequest` | name, email, description, tags | all required (PUT sends the full editable state) |
-| `CustomerProfilePatchRequest`   | name, email, description, tags | all optional |
-| `CustomerProfileResponse`       | id, name, email, description, tags | |
-| `RepairRequestCreateRequest`    | title, description, tags, customerId | all required; customerId must exist |
-| `RepairRequestReplaceRequest`   | title, description, tags | all required |
-| `RepairRequestPatchRequest`     | title, description, tags | all optional |
-| `RepairRequestResponse`         | id, title, description, tags, customerId | |
+| DTO | Fields |
+|-----|--------|
+| `CustomerProfileCreateRequest` / `ReplaceRequest` / `PatchRequest` | name, email, description, tags |
+| `CustomerProfileResponse` | id, name, email, description, tags |
+| `RepairRequestCreateRequest` / `ReplaceRequest` / `PatchRequest` | title, description, tags, customerId |
+| `RepairRequestResponse` | id, title, description, tags, customerId |
+| `CustomerProfilePageResponse` / `RepairRequestPageResponse` | content, page, size, totalElements, totalPages, first, last |
+| `ErrorResponse` | status, message, path, errors |
 
-- **IDs are never accepted in request bodies.** They come from the database and from the URL, so a
-  PUT or PATCH cannot change a record's ID.
-- **The owner is set once, at creation.** A repair request always stays with the customer who posted
-  it, so `customerId` is only in the create DTO. The response exposes it as `customerId` instead of
-  the whole owner entity.
-- **Explicit `null` in PATCH means "leave unchanged".** A field that is missing and a field sent as
-  `null` are treated the same way. Every field is required on the entity, so `null` can never clear a
-  value. A field that *is* sent must still be valid: `{"name": "  "}` is a 400.
-- **Tags** are a list of non-blank strings (max 50 chars each). They are trimmed, duplicates are
-  dropped, and they are returned sorted. An empty list is allowed. Search compares whole tags
-  case-insensitively, so `plumb` does not match `plumbing`.
-- **Email uniqueness** is checked case-insensitively (`findByEmailIgnoreCase`) before saving, and a
-  database unique constraint covers two requests that race past the check. Both return 409. A profile
-  may re-send its own email in a PUT.
-
-## Repository queries
-
-| Repository | Method | How |
-|------------|--------|-----|
-| `CustomerProfileRepository` | `findByEmailIgnoreCase` | derived query |
-| `CustomerProfileRepository` | `findDistinctByTag`     | JPQL: `join p.tags t where lower(t) = lower(:tag)` with `distinct` |
-| `RepairRequestRepository`   | `findDistinctByTag`     | JPQL: same pattern on `r.tags` |
-| `RepairRequestRepository`   | `findByOwner_Id`        | derived query on the `owner` relationship |
-
-The custom queries use bound parameters (`:tag`). Owner lookups check that the profile exists first,
-so an unknown owner is a 404 while a known owner with no listings is `[]`.
+- **IDs are never accepted in request bodies.** They come from the database and the URL, so PUT and
+  PATCH cannot change a record's ID.
+- **The owner can be changed** with PUT (required) or PATCH (optional), but only to a profile that
+  exists; otherwise 404.
+- **Create and replace DTOs are records** that trim their text in the constructor. **PATCH DTOs are
+  classes** with setters, because they need to know which fields were actually sent.
+- **Tags** are trimmed, duplicates are dropped, and they are returned sorted. Search compares whole
+  tags case-insensitively, so `plumb` does not match `plumbing`.
 
 ## Verification results
 
-Checked by running the API and calling every endpoint (results below). The same checks are automated in
-`HomeRepairServiceHubApiTests` (`./mvnw test`: 20 tests, all passing).
+`./mvnw test` runs 61 integration tests (all passing) over the real controllers, services and JPA:
 
-| Check | Request | Result |
-|-------|---------|--------|
-| Create profile | `POST /api/profiles` Sam Patel | 201, `id: 1` |
-| Create listing under profile | `POST /api/listings` Leaking kitchen tap, `customerId: 1` | 201, `customerId: 1` |
-| List | `GET /api/profiles`, `GET /api/listings` | 200, arrays of DTOs |
-| Retrieve | `GET /api/profiles/1`, `GET /api/listings/1` | 200, DTO fields only |
-| Find by tag | `?tag=north-district`, `?tag=plumbing` | 200, one match each |
-| Listing through owner | `GET /api/listings/by-owner/1` | 200, Leaking kitchen tap |
-| Mixed-case search | `?tag=NORTH-District`, `?tag=Plumbing` | 200, one match each |
-| No results | `GET /api/listings/search?tag=roofing` | 200, `[]` |
-| Replace | `PUT /api/listings/1` | 200, all fields replaced, same ID and owner |
-| Patch one field | `PATCH /api/profiles/1` `{"description": …}` | 200, name/email/tags unchanged |
-| Patch explicit null | `PATCH /api/profiles/1` `{"name": null}` | 200, name unchanged |
-| Invalid input | `POST /api/profiles` blank name + bad email | 400, field errors listed |
-| Missing record | `GET /api/profiles/999`, `GET /api/listings/999` | 404 |
-| Duplicate email | `POST /api/profiles` `SAM@example.test` | 409 |
-| Existing owner, no listings | `GET /api/listings/by-owner/2` | 200, `[]` |
-| Unknown owner | `GET /api/listings/by-owner/999` | 404 |
-| Listing for unknown owner | `POST /api/listings` `customerId: 999` | 404 |
-| Survives restart | stop app, start again, `GET /api/profiles` | both profiles and the patched listing still returned |
+| Test class | Covers |
+|------------|--------|
+| `HomeRepairServiceHubApiTests` | the sample walkthrough, CRUD on both modules, PUT/PATCH, search, owner lookups |
+| `ValidationTests` | every field rule, trimming, owner ID, PATCH null / `[]` / `{}` |
+| `ParameterValidationTests` | positive IDs, tag length after trimming |
+| `PaginationTests` | all five paginated routes, defaults, ordering, empty and out-of-range pages, distinct counts, invalid paging |
+| `ErrorHandlingTests` | the error body for 400 / 404 / 405 / 409 / 415, malformed JSON, wrong types, data unchanged after a failure |
+| `UnexpectedErrorTests` | a simulated exception inside the service returns the safe 500 |
+
+The same checks were also made against the running app with curl:
+
+| Request | Result |
+|---------|--------|
+| `GET /api/listings/search?tag=plumbing` | 200, page with the Leaking kitchen tap |
+| `GET /api/profiles?page=5&size=10` | 200, `content: []`, `totalElements: 1`, `first: false`, `last: true` |
+| `GET /api/profiles/search?tag=nowhere` | 200, `totalPages: 0`, `first: true`, `last: true` |
+| `POST /api/profiles` with `" S "`, a bad email, a short description and a blank tag | 400, errors for `name`, `email`, `description`, `tags[1]` |
+| `PATCH /api/profiles/1` `{"name":null}` | 400, `{"name":"must not be null"}` |
+| `PATCH /api/profiles/1` `{"tags":[]}`, then `{}` | 200, tags cleared, then nothing changed |
+| `GET /api/profiles/0` | 400, `{"id":"must be greater than 0"}` |
+| `GET /api/listings?page=-1&size=101` | 400, errors for `page` and `size` |
+| `GET /api/profiles/abc` | 400, `{"id":"must be a whole number"}` |
+| `GET /api/listings/search` (no tag) | 400, `{"tag":"is required"}` |
+| `POST /api/profiles` with broken JSON | 400, `Malformed JSON request body`, `errors: {}` |
+| `POST /api/listings` with `"customerId": 1.5` | 400, `{"customerId":"has a value of the wrong type"}` |
+| `GET /api/listings/99`, `GET /api/listings/by-owner/99` | 404 |
+| `POST /api/profiles` with `SAM@example.test` (already used) | 409 |
+| `DELETE /api/profiles/1` | 405 with `Allow: PATCH, GET, PUT` |
+| `POST /api/profiles` as `text/plain` | 415 |
+
+To see `catchAll` on a running app, stop MySQL and call `GET /api/profiles`: the response is
+`{"status":500,"message":"Internal server error","path":"/api/profiles","errors":{}}` and the cause
+is in the server log.
 
 ## Postman
 
 Import `postman/HomeRepairServiceHub.postman_collection.json` and run it against an empty database. It
-has 24 requests in four folders (sample walkthrough, list/retrieve, updates, lookups and errors). Each
-request checks its expected status code, and the first folder saves `profileId` and `listingId` for the
-rest.
+has five folders (sample walkthrough, list/retrieve, updates, pagination, validation and errors). Each
+request checks its expected status code; the first folder saves `profileId` and `listingId` for the rest.

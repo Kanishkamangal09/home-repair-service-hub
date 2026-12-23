@@ -6,11 +6,12 @@ import edu.sst.homerepairservicehub.dto.CustomerProfileReplaceRequest;
 import edu.sst.homerepairservicehub.dto.CustomerProfileResponse;
 import edu.sst.homerepairservicehub.entity.CustomerProfile;
 import edu.sst.homerepairservicehub.repository.CustomerProfileRepository;
+import edu.sst.homerepairservicehub.exception.CustomerProfileNotFoundException;
+import edu.sst.homerepairservicehub.exception.DuplicateCustomerProfileEmailException;
+import edu.sst.homerepairservicehub.exception.InvalidRequestException;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -76,7 +77,7 @@ public class CustomerProfileService {
 
     public List<CustomerProfileResponse> searchByTag(String tag) {
         if (tag == null || tag.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tag must not be blank");
+            throw new InvalidRequestException("tag", "must not be blank");
         }
         return profileRepository.findDistinctByTag(tag.trim()).stream().map(this::toResponse).toList();
     }
@@ -84,9 +85,7 @@ public class CustomerProfileService {
     // ---------- helpers ----------
 
     private CustomerProfile getProfile(Long id) {
-        return profileRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Customer profile " + id + " not found"));
+        return profileRepository.findById(id).orElseThrow(() -> new CustomerProfileNotFoundException(id));
     }
 
     // 409 if another profile already uses this email (ignoring case).
@@ -95,22 +94,19 @@ public class CustomerProfileService {
         profileRepository.findByEmailIgnoreCase(email)
                 .filter(existing -> !existing.getId().equals(currentId))
                 .ifPresent(existing -> {
-                    throw emailConflict(email);
+                    throw new DuplicateCustomerProfileEmailException(email);
                 });
     }
 
     // saveAndFlush runs the INSERT/UPDATE now, so if two requests race past checkEmailIsFree
     // the database unique constraint still stops the second one, and we turn that into a 409.
+    // The exception also rolls the transaction back, so nothing is stored.
     private CustomerProfile save(CustomerProfile profile) {
         try {
             return profileRepository.saveAndFlush(profile);
         } catch (DataIntegrityViolationException e) {
-            throw emailConflict(profile.getEmail());
+            throw new DuplicateCustomerProfileEmailException(profile.getEmail());
         }
-    }
-
-    private ResponseStatusException emailConflict(String email) {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "Email " + email + " is already used by another profile");
     }
 
     private Set<String> toTagSet(List<String> tags) {

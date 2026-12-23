@@ -268,7 +268,7 @@ class HomeRepairServiceHubApiTests {
                          "tags":["plumbing"],"customerId":999999}
                         """))
                 .andExpect(status().isNotFound())
-                .andExpect(status().reason("Customer profile 999999 not found"));
+                .andExpect(jsonPath("$.message").value("Customer profile with id 999999 not found"));
     }
 
     // ---------- owner lookups ----------

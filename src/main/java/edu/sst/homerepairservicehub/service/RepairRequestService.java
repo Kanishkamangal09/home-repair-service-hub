@@ -8,10 +8,11 @@ import edu.sst.homerepairservicehub.entity.CustomerProfile;
 import edu.sst.homerepairservicehub.entity.RepairRequest;
 import edu.sst.homerepairservicehub.repository.CustomerProfileRepository;
 import edu.sst.homerepairservicehub.repository.RepairRequestRepository;
-import org.springframework.http.HttpStatus;
+import edu.sst.homerepairservicehub.exception.CustomerProfileNotFoundException;
+import edu.sst.homerepairservicehub.exception.InvalidRequestException;
+import edu.sst.homerepairservicehub.exception.RepairRequestNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,7 +35,7 @@ public class RepairRequestService {
     public RepairRequestResponse create(RepairRequestCreateRequest request) {
         // Every request must belong to a profile that exists.
         CustomerProfile owner = profileRepository.findById(request.customerId())
-                .orElseThrow(() -> ownerNotFound(request.customerId()));
+                .orElseThrow(() -> new CustomerProfileNotFoundException(request.customerId()));
         RepairRequest repairRequest = new RepairRequest(
                 request.title(), request.description(), toTagSet(request.tags()), owner);
         return toResponse(requestRepository.save(repairRequest));
@@ -76,7 +77,7 @@ public class RepairRequestService {
 
     public List<RepairRequestResponse> searchByTag(String tag) {
         if (tag == null || tag.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tag must not be blank");
+            throw new InvalidRequestException("tag", "must not be blank");
         }
         return requestRepository.findDistinctByTag(tag.trim()).stream().map(this::toResponse).toList();
     }
@@ -84,7 +85,7 @@ public class RepairRequestService {
     public List<RepairRequestResponse> findByOwnerId(Long ownerId) {
         // An unknown owner is a 404, while a known owner with no requests is an empty list.
         if (!profileRepository.existsById(ownerId)) {
-            throw ownerNotFound(ownerId);
+            throw new CustomerProfileNotFoundException(ownerId);
         }
         return requestRepository.findByOwner_Id(ownerId).stream().map(this::toResponse).toList();
     }
@@ -92,13 +93,7 @@ public class RepairRequestService {
     // ---------- helpers ----------
 
     private RepairRequest getRequest(Long id) {
-        return requestRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Repair request " + id + " not found"));
-    }
-
-    private ResponseStatusException ownerNotFound(Long ownerId) {
-        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer profile " + ownerId + " not found");
+        return requestRepository.findById(id).orElseThrow(() -> new RepairRequestNotFoundException(id));
     }
 
     private Set<String> toTagSet(List<String> tags) {
